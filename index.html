@@ -1,0 +1,511 @@
+<title>LAP Ageing Monitor</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+/* Layout: one operations screen. Summary tiles first, then ageing + trend + activity, then branch scorecard, then the stock register where team leaders mark units sold. */
+:root{
+  --bg:#f3f4f8; --surface:#ffffff; --surface2:#eceef5; --line:#dcdfea;
+  --ink:#151a2c; --muted:#5b6480; --accent:#3347b0; --accent-ink:#ffffff;
+  --crit:#b93a2b; --crit-bg:#fbe8e5; --warn:#a96a06; --warn-bg:#fbefd8;
+  --watch:#2a6aa8; --watch-bg:#e3eef9; --good:#1c7f46; --good-bg:#def2e6;
+  --font:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e1120; --surface:#171b2e; --surface2:#1f2440; --line:#2b3152;
+  --ink:#e9ebf5; --muted:#9aa2c0; --accent:#8195ff; --accent-ink:#0e1120;
+  --crit:#ff8d7d; --crit-bg:#3b1f22; --warn:#f2b659; --warn-bg:#392b13;
+  --watch:#80b6ef; --watch-bg:#152a40; --good:#62d08f; --good-bg:#13301f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1120; --surface:#171b2e; --surface2:#1f2440; --line:#2b3152;
+  --ink:#e9ebf5; --muted:#9aa2c0; --accent:#8195ff; --accent-ink:#0e1120;
+  --crit:#ff8d7d; --crit-bg:#3b1f22; --warn:#f2b659; --warn-bg:#392b13;
+  --watch:#80b6ef; --watch-bg:#152a40; --good:#62d08f; --good-bg:#13301f; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
+.wrap{max-width:1280px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:16px}
+h1,h2,h3{margin:0;font-weight:600;text-wrap:balance}
+h1{font-size:22px;letter-spacing:-.01em}
+h2{font-size:14px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.sub{color:var(--muted);font-size:12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:500}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.top{display:flex;gap:12px 24px;flex-wrap:wrap;justify-content:space-between;align-items:flex-end}
+.top .meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.top .tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:7px 12px;font-weight:500}
+.btn:hover{background:var(--surface2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.small{padding:4px 9px;font-size:12px}
+.btn[disabled]{opacity:.55;cursor:default}
+.banner{padding:10px 12px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-size:13px}
+
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:0}
+.tile .v{font-size:26px;font-weight:600;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .s{font-size:12px;color:var(--muted);margin-top:2px}
+.tile.crit .v{color:var(--crit)}
+.tile.good .v{color:var(--good)}
+
+.grid3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.panel>header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:12px}
+
+.bucket{display:flex;flex-direction:column;gap:5px;padding:9px 0;border-top:1px solid var(--line)}
+.bucket:first-of-type{border-top:0;padding-top:0}
+.bucket .l{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.bucket .l b{font-weight:600}
+.bar{height:8px;border-radius:4px;background:var(--surface2);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .done{background:var(--good)}
+.bar .rest.crit{background:var(--crit)}
+.bar .rest.warn{background:var(--warn)}
+.bar .rest.watch{background:var(--watch)}
+
+.chart{width:100%;height:auto;display:block}
+.chart text{fill:var(--muted);font:10px var(--font)}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .bar-d{fill:var(--accent);opacity:.55}
+.chart .bar-t{fill:var(--accent)}
+.chart .val{fill:var(--ink);font-weight:500}
+
+.feed{display:flex;flex-direction:column;gap:0;max-height:250px;overflow-y:auto}
+.feed li{list-style:none;padding:8px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:1px}
+.feed li:first-child{border-top:0;padding-top:0}
+.feed ul{margin:0;padding:0}
+.empty{color:var(--muted);padding:16px 0;font-size:13px}
+
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:820px}
+th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th.n,td.n{text-align:right}
+tr.link{cursor:pointer}
+tr.link:hover td{background:var(--surface2)}
+tfoot td{font-weight:600;border-bottom:0}
+.minibar{width:110px;display:inline-block;vertical-align:middle}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:500;white-space:nowrap}
+.pill.good{background:var(--good-bg);color:var(--good)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.crit{background:var(--crit-bg);color:var(--crit)}
+.pill.watch{background:var(--watch-bg);color:var(--watch)}
+.pill.mute{background:var(--surface2);color:var(--muted)}
+
+.filters{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.frow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:4px 11px;font-size:12.5px;font-weight:500}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--surface);padding:6px 12px;font-weight:500;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+input[type=search],input[type=text],input[type=number],input[type=date],select{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:6px 9px;min-width:0}
+input[type=search]{flex:1 1 220px}
+
+.list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.lh,.row{display:grid;grid-template-columns:64px minmax(0,1fr) 92px 112px 230px;gap:12px;align-items:center;padding:9px 12px}
+.lh{background:var(--surface2);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;padding-block:7px}
+.row{border-top:1px solid var(--line)}
+.row.is-sold{background:color-mix(in srgb,var(--good-bg) 55%,var(--surface))}
+.row .name{font-weight:500;overflow-wrap:anywhere}
+.age{display:inline-flex;align-items:baseline;gap:1px;justify-content:center;min-width:52px;padding:3px 6px;border-radius:5px;font-family:var(--mono);font-weight:500;font-size:14px}
+.age small{font-size:10px}
+.age.crit{background:var(--crit-bg);color:var(--crit)}
+.age.warn{background:var(--warn-bg);color:var(--warn)}
+.age.watch{background:var(--watch-bg);color:var(--watch)}
+.c-val{text-align:right}
+.c-act{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.c-act .inline{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.formrow{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:12px;margin:0;background:var(--surface2);border-top:1px solid var(--line)}
+.formrow label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
+.formrow input{width:100%;color:var(--ink)}
+.formrow .wide{grid-column:span 2}
+.formrow .acts{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.err{color:var(--crit);font-size:13px}
+.more{padding:10px 12px;border-top:1px solid var(--line);display:flex;justify-content:center}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:6px;font-weight:500;z-index:20;max-width:calc(100% - 32px)}
+
+@media (max-width:1000px){
+  .tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid3{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:720px){
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lh{display:none}
+  .row{grid-template-columns:56px minmax(0,1fr);gap:6px 10px}
+  .row .c-branch{grid-column:2;display:flex;gap:8px;align-items:baseline}
+  .row .c-val{grid-column:2;text-align:left}
+  .row .c-act{grid-column:1/-1}
+  .formrow{grid-template-columns:minmax(0,1fr)}
+  .formrow .wide{grid-column:auto}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+
+<div class="wrap" id="app">
+  <div class="top">
+    <div class="meta">
+      <span class="eyebrow" id="today"></span>
+      <h1>LAP Ageing Monitor</h1>
+      <span class="sub" id="source"></span>
+    </div>
+    <div class="tools">
+      <span class="sub" id="syncStatus" role="status">Connecting to shared database…</span>
+      <label class="sub" for="myName">Your name</label><input type="text" id="myName" placeholder="e.g. branch team leader" autocomplete="name" style="width:170px">
+      <button class="btn" id="export">Export status CSV</button>
+    </div>
+  </div>
+  <div class="banner" id="banner" hidden></div>
+
+  <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+  <section class="grid3">
+    <div class="panel"><header><h2>Stock by age</h2><span class="sub">units cleared vs pending</span></header><div id="buckets"></div></div>
+    <div class="panel"><header><h2>Units marked sold, last 14 days</h2><span class="sub" id="trendNote"></span></header><div id="trend"></div></div>
+    <div class="panel"><header><h2>Recent updates</h2><span class="sub">latest first</span></header><div id="feed"></div></div>
+  </section>
+
+  <section class="panel">
+    <header><h2>Branch scorecard</h2><span class="sub">Select a branch to open its stock list</span></header>
+    <div class="scroll"><table id="branches"></table></div>
+  </section>
+
+  <section class="panel" id="register">
+    <header><h2>Stock register</h2><span class="sub" id="count"></span></header>
+    <div class="filters">
+      <div class="frow" id="branchChips"></div>
+      <div class="frow">
+        <div class="seg" id="statusSeg" role="group" aria-label="Status">
+          <button data-status="pending" aria-pressed="true">Pending</button>
+          <button data-status="sold" aria-pressed="false">Sold</button>
+          <button data-status="all" aria-pressed="false">All</button>
+        </div>
+        <select id="fBucket" aria-label="Age band"></select>
+        <select id="fBrand" aria-label="Brand"></select>
+        <select id="fSort" aria-label="Sort">
+          <option value="age">Oldest first</option>
+          <option value="value">Highest value first</option>
+          <option value="branch">Branch</option>
+        </select>
+        <input type="search" id="fQ" placeholder="Search model or serial number" aria-label="Search model or serial number">
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+</div>
+<script id="items" type="application/json">[{"id":"KNR|K2408N0139984","branch":"KNR","bucket":"180 DAYS ABOVE","item":"MSI LAPTOP THIN15 I7 16 512 W11 B13UC 2019IN","cat":"LAPTOP","mfr":"MSI","serial":"K2408N0139984","nlc":77200.0,"wh":"SHA001","qty":1,"age":226},{"id":"KNR|UN31ZSI06161605AD40700","branch":"KNR","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP AL R3 8 256 W11 UN31ZSI061","cat":"LAPTOP","mfr":"ACER","serial":"UN31ZSI06161605AD40700","nlc":45076.0,"wh":"SHA001","qty":1,"age":222},{"id":"KNR|UN31ZSI06161605ACF0700","branch":"KNR","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP AL R3 8 256 W11 UN31ZSI061","cat":"LAPTOP","mfr":"ACER","serial":"UN31ZSI06161605ACF0700","nlc":45076.0,"wh":"SHA001","qty":1,"age":222},{"id":"KNR|UN37DSI00362101EA70700","branch":"KNR","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP R3 8GB 256GB W11 UN37DSI003","cat":"LAPTOP","mfr":"ACER","serial":"UN37DSI00362101EA70700","nlc":38500.0,"wh":"SHA001","qty":1,"age":191},{"id":"KNR|W1N0KD00256201D","branch":"KNR","bucket":"180 DAYS ABOVE","item":"ASUS LAPTOP SDX 16GB 512GB W11 X1607QA MB050WS","cat":"LAPTOP","mfr":"ASUS","serial":"W1N0KD00256201D","nlc":72365.0,"wh":"SHA001","qty":1,"age":184},{"id":"KNR|DX009JNQ","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP ULTRA5 16 512 W11 83UR009JIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009JNQ","nlc":104313.5,"wh":"SHA001","qty":1,"age":170},{"id":"KNR|DX009KCQ","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP ULTRA5 16 512 W11 83UR009JIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009KCQ","nlc":104313.5,"wh":"SHA001","qty":1,"age":168},{"id":"KNR|UN378SI00461801E6F0700","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15 R5 8 512 W11 UN378SI004","cat":"LAPTOP","mfr":"ACER","serial":"UN378SI00461801E6F0700","nlc":52882.88,"wh":"SHA001","qty":1,"age":168},{"id":"KNR|UN34LSI014612116850700","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI014612116850700","nlc":91420.5,"wh":"SHA001","qty":1,"age":146},{"id":"KNR|UN37DSI003622042130700","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP R3 8GB 256GB W11 UN37DSI003","cat":"LAPTOP","mfr":"ACER","serial":"UN37DSI003622042130700","nlc":36990.0,"wh":"SHA001","qty":1,"age":144},{"id":"KNR|UN34ESI02X6250781E0700","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250781E0700","nlc":49998.96,"wh":"SHA001","qty":1,"age":139},{"id":"KNR|W2N0CV05R64207A","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R64207A","nlc":79120.0,"wh":"SHA001","qty":1,"age":137},{"id":"KNR|DX0061VJ","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP V15 CORE I7 16 512 W11 83HF00EMIG","cat":"LAPTOP","mfr":"LENOVO","serial":"DX0061VJ","nlc":74300.0,"wh":"SHA001","qty":1,"age":136},{"id":"KNR|5CD6182DZJ","branch":"KNR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182DZJ","nlc":49950.0,"wh":"SHA001","qty":1,"age":133},{"id":"KNR|5CD6182DX9","branch":"KNR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182DX9","nlc":49950.0,"wh":"SHA001","qty":1,"age":133},{"id":"KNR|PF6AM1MJ","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF6AM1MJ","nlc":62602.5,"wh":"SHA001","qty":1,"age":130},{"id":"KNR|PF6A9MGL","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF6A9MGL","nlc":62602.5,"wh":"SHA001","qty":1,"age":130},{"id":"KNR|MP2VCWKC","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2VCWKC","nlc":157576.0,"wh":"SHA001","qty":1,"age":130},{"id":"KNR|MP2VD090","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2VD090","nlc":157576.0,"wh":"SHA001","qty":1,"age":130},{"id":"KNR|MP2VD08B","branch":"KNR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2VD08B","nlc":157576.0,"wh":"SHA001","qty":1,"age":130},{"id":"KNR|W5N0CV05E326206","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E326206","nlc":58850.0,"wh":"SHA001","qty":1,"age":126},{"id":"KNR|W3N0CV08P606124","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P606124","nlc":79120.0,"wh":"SHA001","qty":1,"age":125},{"id":"KNR|W2N0CV05R464078","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R464078","nlc":79120.0,"wh":"SHA001","qty":1,"age":125},{"id":"KNR|W6N0RJ016949259","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ016949259","nlc":101314.0,"wh":"SHA001","qty":1,"age":125},{"id":"KNR|W6N0RJ016687250","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ016687250","nlc":101314.0,"wh":"SHA001","qty":1,"age":125},{"id":"KNR|TCN0CX04W656524","branch":"KNR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP ULTRA5 16GB 1TB W11 UX3405CA QL1111WS","cat":"LAPTOP","mfr":"ASUS","serial":"TCN0CX04W656524","nlc":123510.0,"wh":"SHA001","qty":1,"age":124},{"id":"KNR|UN34ESI02X625078E80700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078E80700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X6250788F0700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250788F0700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X625078EB0700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078EB0700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X625078FF0700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078FF0700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X625078DE0700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078DE0700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|GBY6PK4","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"GBY6PK4","nlc":120346.01,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X625078710700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078710700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UN34ESI02X625078290700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078290700","nlc":49998.96,"wh":"SHA001","qty":1,"age":117},{"id":"KNR|UNDW0SI00262407A760700","branch":"KNR","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407A760700","nlc":86626.16,"wh":"SHA001","qty":1,"age":115},{"id":"KNR|mp2trqa3","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 RTX5060 8GB W11 83JG00H1IN","cat":"LAPTOP","mfr":"LENOVO","serial":"mp2trqa3","nlc":168283.0,"wh":"SHA001","qty":1,"age":111},{"id":"KNR|DX008CNF","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008CNF","nlc":171203.0,"wh":"SHA001","qty":1,"age":111},{"id":"KNR|5CD5368CRM","branch":"KNR","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE 5 16 512 W11 C91T8AT","cat":"LAPTOP","mfr":"HP","serial":"5CD5368CRM","nlc":69900.0,"wh":"SHA001","qty":1,"age":107},{"id":"KNR|5CD63027PH","branch":"KNR","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD63027PH","nlc":49600.0,"wh":"SHA001","qty":1,"age":107},{"id":"KNR|PG060RBW","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PG060RBW","nlc":62146.99,"wh":"SHA001","qty":1,"age":100},{"id":"KNR|PG060RZJ","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PG060RZJ","nlc":62146.99,"wh":"SHA001","qty":1,"age":98},{"id":"KNR|PG060REY","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PG060REY","nlc":62146.99,"wh":"SHA001","qty":1,"age":98},{"id":"KNR|PG060R9L","branch":"KNR","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PG060R9L","nlc":62146.99,"wh":"SHA001","qty":1,"age":98},{"id":"CLT|5CD5493RH5","branch":"CLT","bucket":"180 DAYS ABOVE","item":"HP LAPTOP 255 G10 R7 16GB 512GB W11+MSOFFICE D22RJPT","cat":"LAPTOP","mfr":"HP","serial":"5CD5493RH5","nlc":59900.0,"wh":"CLT001","qty":1,"age":217},{"id":"CLT|W2N0CV05X315073","branch":"CLT","bucket":"180 DAYS ABOVE","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05X315073","nlc":73329.0,"wh":"CLT001","qty":1,"age":185},{"id":"CLT|W2N0CV05X73107E","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05X73107E","nlc":73330.0,"wh":"CLT001","qty":1,"age":174},{"id":"CLT|W2N0KD00J38807C","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP 16GB 512GB W11 X1607QA MB049WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0KD00J38807C","nlc":72365.0,"wh":"CLT001","qty":1,"age":170},{"id":"CLT|W1N0KD001742016","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP SDX 16GB 512GB W11 X1607QA MB050WS","cat":"LAPTOP","mfr":"ASUS","serial":"W1N0KD001742016","nlc":72365.0,"wh":"CLT001","qty":1,"age":170},{"id":"CLT|W2N0KD00H068077","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP 16GB 512GB W11 X1607QA MB049WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0KD00H068077","nlc":72365.0,"wh":"CLT001","qty":1,"age":170},{"id":"CLT|W1N0KD00226601G","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP SDX 16GB 512GB W11 X1607QA MB050WS","cat":"LAPTOP","mfr":"ASUS","serial":"W1N0KD00226601G","nlc":72365.0,"wh":"CLT001","qty":1,"age":170},{"id":"CLT|W1N0CX04H99805F","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP ULTRA9 32GB 1TB W11 UX3405CA-QL1113WS","cat":"LAPTOP","mfr":"ASUS","serial":"W1N0CX04H99805F","nlc":120118.01,"wh":"CLT001","qty":1,"age":146},{"id":"CLT|UN34ESI02X625079220700","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625079220700","nlc":49998.96,"wh":"CLT001","qty":1,"age":139},{"id":"CLT|2H1P4G4","branch":"CLT","bucket":"120 TO 179 DAYS","item":"DELL LAPTOP G15 5530 I5 16 512 W11 OGN5530003P01RINO","cat":"LAPTOP","mfr":"DELL","serial":"2H1P4G4","nlc":91731.01,"wh":"CLT001","qty":1,"age":138},{"id":"CLT|PF6418R5","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R5 16 512 W11 83S00072IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF6418R5","nlc":111896.5,"wh":"CLT001","qty":1,"age":137},{"id":"CLT|PF64QSCV","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R5 16 512 W11 83S00072IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF64QSCV","nlc":111716.5,"wh":"CLT001","qty":1,"age":137},{"id":"CLT|DX009X93","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I5 16 512 W11 83DV01K7IN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009X93","nlc":138110.0,"wh":"CLT001","qty":1,"age":135},{"id":"CLT|5CD6161FPH","branch":"CLT","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161FPH","nlc":49950.0,"wh":"CLT001","qty":1,"age":133},{"id":"CLT|1S83S000FWINPF67MN05","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83S000FWIN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S83S000FWINPF67MN05","nlc":131804.5,"wh":"CLT001","qty":1,"age":132},{"id":"CLT|1S82XQ01S3INPF6ABZPK","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6ABZPK","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6AM03J","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6AM03J","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6A9MN4","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6A9MN4","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6AG1RS","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6AG1RS","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6AKX1A","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6AKX1A","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6A7LGD","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6A7LGD","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1S82XQ01S3INPF6A9XZE","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6A9XZE","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|1582XQ01S3INPF6ACA38","branch":"CLT","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1582XQ01S3INPF6ACA38","nlc":62602.5,"wh":"CLT001","qty":1,"age":130},{"id":"CLT|W2N0CV05R37207C","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R37207C","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R04007D","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R04007D","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W3N0CV08P757123","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P757123","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R13307F","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R13307F","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R61107A","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R61107A","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R36107H","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R36107H","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R251079","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R251079","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W2N0CV05R517070","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R517070","nlc":79120.0,"wh":"CLT001","qty":1,"age":128},{"id":"CLT|W6N0RJ001747267","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ001747267","nlc":101314.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W6N0RJ017437252","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ017437252","nlc":101314.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W6N0RJ017257254","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ017257254","nlc":101314.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W5N0CV05D99720E","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05D99720E","nlc":58850.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W6N0RJ017291255","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ017291255","nlc":101314.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W6N0RJ016937252","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ016937252","nlc":101314.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W5N0CV05E25820E","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E25820E","nlc":58850.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W5N0CV05E08420C","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E08420C","nlc":58850.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W5N0CV05E246202","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E246202","nlc":58850.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|W5N0CV05E264207","branch":"CLT","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E264207","nlc":58850.0,"wh":"CLT001","qty":1,"age":126},{"id":"CLT|G40JKK4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"G40JKK4","nlc":120346.01,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|70ZHKK4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"70ZHKK4","nlc":120346.01,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|40ZHKK4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"40ZHKK4","nlc":120346.01,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|BSRBKK4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"BSRBKK4","nlc":120346.01,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|1FQVYJ4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R5 16 512 RTX4050 6GB W11 CAN15265CTO02MINO","cat":"LAPTOP","mfr":"DELL","serial":"1FQVYJ4","nlc":124259.99,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|F1VHYJ4","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R5 16 512 RTX4050 6GB W11 CAN15265CTO02MINO","cat":"LAPTOP","mfr":"DELL","serial":"F1VHYJ4","nlc":124259.99,"wh":"CLT001","qty":1,"age":117},{"id":"CLT|5CD539BPW1","branch":"CLT","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD539BPW1","nlc":62899.99,"wh":"CLT001","qty":1,"age":116},{"id":"CLT|UNDW0SI00262407AD80700","branch":"CLT","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407AD80700","nlc":86626.16,"wh":"CLT001","qty":1,"age":115},{"id":"CLT|DX008CTT","branch":"CLT","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008CTT","nlc":171203.0,"wh":"CLT001","qty":1,"age":111},{"id":"CLT|DX008BX9","branch":"CLT","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008BX9","nlc":171203.0,"wh":"CLT001","qty":1,"age":111},{"id":"CLT|5CD630280P","branch":"CLT","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD630280P","nlc":49600.0,"wh":"CLT001","qty":1,"age":110},{"id":"CLT|1S83JG00H1INMP2TRLEL","branch":"CLT","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 RTX5060 8GB W11 83JG00H1IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S83JG00H1INMP2TRLEL","nlc":168283.0,"wh":"CLT001","qty":1,"age":110},{"id":"CLT|5CD630287J","branch":"CLT","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD630287J","nlc":49600.0,"wh":"CLT001","qty":1,"age":108},{"id":"CLT|PGO60RBA","branch":"CLT","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PGO60RBA","nlc":63149.99,"wh":"CLT001","qty":1,"age":105},{"id":"VTK|UN34YSI01X616068BB0700","branch":"VTK","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP ASPIRE 3 I3 8GB 500GB W11 UN34YSI01X","cat":"LAPTOP","mfr":"ACER","serial":"UN34YSI01X616068BB0700","nlc":51117.6,"wh":"VTK001","qty":1,"age":214},{"id":"VTK|SPG05GHJ2","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP V15 I3 13TH 8 512GB 83HF006YIG","cat":"LAPTOP","mfr":"LENOVO","serial":"SPG05GHJ2","nlc":49700.0,"wh":"VTK001","qty":1,"age":178},{"id":"VTK|DX009KLT","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP ULTRA5 16 512 W11 83UR009JIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009KLT","nlc":104313.5,"wh":"VTK001","qty":1,"age":168},{"id":"VTK|1H8535X1S7","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP 650 G10 I3 8 512 W11 C65BSPT","cat":"LAPTOP","mfr":"HP","serial":"1H8535X1S7","nlc":52500.01,"wh":"VTK001","qty":1,"age":145},{"id":"VTK|1H8535X28W","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP 650 G10 I3 8 512 W11 C65BSPT","cat":"LAPTOP","mfr":"HP","serial":"1H8535X28W","nlc":52500.01,"wh":"VTK001","qty":1,"age":145},{"id":"VTK|5CD538CN8N","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD538CN8N","nlc":58990.01,"wh":"VTK001","qty":1,"age":138},{"id":"VTK|W2N0CV05X334075","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05X334075","nlc":79120.0,"wh":"VTK001","qty":1,"age":137},{"id":"VTK|W2N0CV05R246078","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R246078","nlc":79120.0,"wh":"VTK001","qty":1,"age":137},{"id":"VTK|UN344SI010629031F70700","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ASPIRE3 N4500 8 256 W11 UN344SI010","cat":"LAPTOP","mfr":"ACER","serial":"UN344SI010629031F70700","nlc":34379.3,"wh":"VTK001","qty":1,"age":135},{"id":"VTK|UN344SI0106290332F0700","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ASPIRE3 N4500 8 256 W11 UN344SI010","cat":"LAPTOP","mfr":"ACER","serial":"UN344SI0106290332F0700","nlc":34379.3,"wh":"VTK001","qty":1,"age":135},{"id":"VTK|5CD61534ZQ","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD61534ZQ","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|14B7N74","branch":"VTK","bucket":"120 TO 179 DAYS","item":"DELL LAPTOP CORE I5 8 512 W11 3Y INDDPE15PVBCI5U85123YR-SQ4","cat":"LAPTOP","mfr":"DELL","serial":"14B7N74","nlc":59500.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|1S83DV01K7INDX009WVS","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I5 16 512 W11 83DV01K7IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S83DV01K7INDX009WVS","nlc":138110.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|5CD6161DFC","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161DFC","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|5CD6161FXR","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161FXR","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|5CD6161G0R","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161G0R","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|5CD6161FZR","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161FZR","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|5CD6161FQX","branch":"VTK","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161FQX","nlc":49950.0,"wh":"VTK001","qty":1,"age":133},{"id":"VTK|1S82XQ01S3INPF6A91VH","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6A91VH","nlc":62602.5,"wh":"VTK001","qty":1,"age":130},{"id":"VTK|1S82XQ01S3INPF6ABZNA","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6ABZNA","nlc":62602.5,"wh":"VTK001","qty":1,"age":130},{"id":"VTK|1S82XQ01S3INPF6A925J","branch":"VTK","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S82XQ01S3INPF6A925J","nlc":62602.5,"wh":"VTK001","qty":1,"age":130},{"id":"VTK|W3N0CV08P69912C","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P69912C","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P73912D","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P73912D","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P76312G","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P76312G","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P69412D","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P69412D","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P56812C","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P56812C","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P499123","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P499123","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|W3N0CV08P643122","branch":"VTK","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P643122","nlc":79120.0,"wh":"VTK001","qty":1,"age":128},{"id":"VTK|KQPKPY7KQ9","branch":"VTK","bucket":"120 TO 179 DAYS","item":"APPLE MACBOOK 13\" NEO A18 PRO 6 CPU 5GPU 8 256 SILVER MHFA4HNA","cat":"LAPTOP","mfr":"APPLE","serial":"KQPKPY7KQ9","nlc":72300.0,"wh":"VTK001","qty":1,"age":124},{"id":"VTK|UN34ESI02X6250788C0700","branch":"VTK","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250788C0700","nlc":49998.96,"wh":"VTK001","qty":1,"age":117},{"id":"VTK|UN34ESI02X6250785D0700","branch":"VTK","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250785D0700","nlc":49998.96,"wh":"VTK001","qty":1,"age":117},{"id":"VTK|UN34ESI02X625078320700","branch":"VTK","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078320700","nlc":49998.96,"wh":"VTK001","qty":1,"age":117},{"id":"VTK|5CD539GGXP","branch":"VTK","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD539GGXP","nlc":62899.99,"wh":"VTK001","qty":1,"age":116},{"id":"VTK|5CD539H963","branch":"VTK","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD539H963","nlc":62899.99,"wh":"VTK001","qty":1,"age":116},{"id":"VTK|5CD53584WF","branch":"VTK","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD53584WF","nlc":62899.99,"wh":"VTK001","qty":1,"age":116},{"id":"VTK|UNDW0SI00262407AA40700","branch":"VTK","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407AA40700","nlc":86626.16,"wh":"VTK001","qty":1,"age":115},{"id":"VTK|UNDW0SI00262407AD50700","branch":"VTK","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407AD50700","nlc":86626.16,"wh":"VTK001","qty":1,"age":115},{"id":"VTK|DX008CNK","branch":"VTK","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008CNK","nlc":171203.0,"wh":"VTK001","qty":1,"age":111},{"id":"VTK|DX008BQ6","branch":"VTK","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008BQ6","nlc":171203.0,"wh":"VTK001","qty":1,"age":111},{"id":"VTK|5CD630282S","branch":"VTK","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD630282S","nlc":49600.0,"wh":"VTK001","qty":1,"age":108},{"id":"VTK|5CD6302QB6","branch":"VTK","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302QB6","nlc":49600.0,"wh":"VTK001","qty":1,"age":108},{"id":"PGD|UN34YS101X61606A450700","branch":"PGD","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP ASPIRE 3 I3 8GB 500GB W11 UN34YSI01X","cat":"LAPTOP","mfr":"ACER","serial":"UN34YS101X61606A450700","nlc":51015.33,"wh":"PGD001","qty":1,"age":213},{"id":"PGD|UN31ZSI06V615051280700","branch":"PGD","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP AL R3 8 256 W11 UN31ZSI06V","cat":"LAPTOP","mfr":"ACER","serial":"UN31ZSI06V615051280700","nlc":43289.6,"wh":"PGD001","qty":1,"age":208},{"id":"PGD|UN34LSI014612116300700","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI014612116300700","nlc":91420.5,"wh":"PGD001","qty":1,"age":146},{"id":"PGD|1H8535X2P8","branch":"PGD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP 650 G10 I3 8 512 W11 C65BSPT","cat":"LAPTOP","mfr":"HP","serial":"1H8535X2P8","nlc":52500.01,"wh":"PGD001","qty":1,"age":145},{"id":"PGD|UN34ESI02X6250782E0700","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250782E0700","nlc":49998.96,"wh":"PGD001","qty":1,"age":139},{"id":"PGD|UN34ESI02X6250787C0700","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250787C0700","nlc":49998.96,"wh":"PGD001","qty":1,"age":139},{"id":"PGD|W2N0CV01886906A","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP CORE5 16 512 W11 X1504VAP BQ1543WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV01886906A","nlc":71399.99,"wh":"PGD001","qty":1,"age":137},{"id":"PGD|DX00AEE8","branch":"PGD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 W11 83DV01K0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX00AEE8","nlc":148815.99,"wh":"PGD001","qty":1,"age":137},{"id":"PGD|W2N0CV05R578078","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R578078","nlc":79120.0,"wh":"PGD001","qty":1,"age":137},{"id":"PGD|DX009XAK","branch":"PGD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I5 16 512 W11 83DV01K7IN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009XAK","nlc":138110.0,"wh":"PGD001","qty":1,"age":135},{"id":"PGD|UN344SI0106290329F0700","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ASPIRE3 N4500 8 256 W11 UN344SI010","cat":"LAPTOP","mfr":"ACER","serial":"UN344SI0106290329F0700","nlc":34379.3,"wh":"PGD001","qty":1,"age":135},{"id":"PGD|5CD6161D6Z","branch":"PGD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161D6Z","nlc":49950.0,"wh":"PGD001","qty":1,"age":133},{"id":"PGD|77S8P74","branch":"PGD","bucket":"120 TO 179 DAYS","item":"DELL LAPTOP CORE I5 8 512 W11 3Y INDDPE15PVBCI5U85123YR-SQ4","cat":"LAPTOP","mfr":"DELL","serial":"77S8P74","nlc":59500.0,"wh":"PGD001","qty":1,"age":133},{"id":"PGD|5CD6161D4W","branch":"PGD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161D4W","nlc":49950.0,"wh":"PGD001","qty":1,"age":133},{"id":"PGD|MP313AL6","branch":"PGD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP CORE U5 16 512 W11 83JX00EMIN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP313AL6","nlc":119027.41,"wh":"PGD001","qty":1,"age":130},{"id":"PGD|W5N0CV05E26820E","branch":"PGD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E26820E","nlc":58850.0,"wh":"PGD001","qty":1,"age":126},{"id":"PGD|PF69Q8PL","branch":"PGD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP IDEAPAD SLIM I5 8 512 W11 83K101LLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF69Q8PL","nlc":71283.5,"wh":"PGD001","qty":1,"age":122},{"id":"PGD|DX008CWJ","branch":"PGD","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008CWJ","nlc":171203.0,"wh":"PGD001","qty":1,"age":111},{"id":"PGD|5CD6302QB1","branch":"PGD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302QB1","nlc":49600.0,"wh":"PGD001","qty":1,"age":107},{"id":"PGD|5CD6302Q7L","branch":"PGD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302Q7L","nlc":49600.0,"wh":"PGD001","qty":1,"age":107},{"id":"PGD|5CD63027N0","branch":"PGD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD63027N0","nlc":49600.0,"wh":"PGD001","qty":1,"age":107},{"id":"KTD|UN34ESI02X625078FD0700","branch":"KTD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078FD0700","nlc":49998.96,"wh":"KTD001","qty":1,"age":139},{"id":"KTD|1S83DV01K7INDX009WVY","branch":"KTD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I5 16 512 W11 83DV01K7IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S83DV01K7INDX009WVY","nlc":138110.0,"wh":"KTD001","qty":1,"age":135},{"id":"KTD|1 S83S000FWINPF67KYAF","branch":"KTD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83S000FWIN","cat":"LAPTOP","mfr":"LENOVO","serial":"1 S83S000FWINPF67KYAF","nlc":131804.5,"wh":"KTD001","qty":1,"age":132},{"id":"KTD|W5N0CV05E260208","branch":"KTD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E260208","nlc":58850.0,"wh":"KTD001","qty":1,"age":126},{"id":"KTD|5RY6PK4","branch":"KTD","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"5RY6PK4","nlc":120346.01,"wh":"KTD001","qty":1,"age":117},{"id":"KTD|5CD539BPVG","branch":"KTD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP 250R G10 CORE5 8 512 W11 C91T7AT","cat":"LAPTOP","mfr":"HP","serial":"5CD539BPVG","nlc":62899.99,"wh":"KTD001","qty":1,"age":116},{"id":"KTD|UNDW0SI002623025F80700","branch":"KTD","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI002623025F80700","nlc":86626.16,"wh":"KTD001","qty":1,"age":115},{"id":"KTD|5CD6302Q87","branch":"KTD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302Q87","nlc":49600.0,"wh":"KTD001","qty":1,"age":107},{"id":"PVR|UN34LSI0146121184E0700","branch":"PVR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI0146121184E0700","nlc":91420.5,"wh":"PVR001","qty":1,"age":146},{"id":"PVR|UN34LSI014612117F00700","branch":"PVR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI014612117F00700","nlc":91420.5,"wh":"PVR001","qty":1,"age":146},{"id":"PVR|UN34YSI01W619008580700","branch":"PVR","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP A325-53 I5 8GB 500GB W11 UN34YSI01W","cat":"LAPTOP","mfr":"ACER","serial":"UN34YSI01W619008580700","nlc":61152.6,"wh":"PVR001","qty":1,"age":137},{"id":"PVR|DX009X65","branch":"PVR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I5 16 512 W11 83DV01K7IN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX009X65","nlc":138110.0,"wh":"PVR001","qty":1,"age":135},{"id":"PVR|5CD6161D7B","branch":"PVR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161D7B","nlc":49950.0,"wh":"PVR001","qty":1,"age":133},{"id":"PVR|5CD6161FQJ","branch":"PVR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161FQJ","nlc":49950.0,"wh":"PVR001","qty":1,"age":133},{"id":"PVR|5CD6182F5X","branch":"PVR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182F5X","nlc":49950.0,"wh":"PVR001","qty":1,"age":133},{"id":"PVR|5CD6182F1B","branch":"PVR","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182F1B","nlc":49950.0,"wh":"PVR001","qty":1,"age":133},{"id":"PVR|B7C8N74","branch":"PVR","bucket":"120 TO 179 DAYS","item":"DELL LAPTOP CORE I5 8 512 W11 3Y INDDPE15PVBCI5U85123YR-SQ4","cat":"LAPTOP","mfr":"DELL","serial":"B7C8N74","nlc":59500.0,"wh":"PVR001","qty":1,"age":133},{"id":"PVR|PF67W55F","branch":"PVR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83S000FWIN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF67W55F","nlc":131804.5,"wh":"PVR001","qty":1,"age":132},{"id":"PVR|PF6A8V5Q","branch":"PVR","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP R3 8 512 W11 82XQ01S3IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF6A8V5Q","nlc":62602.5,"wh":"PVR001","qty":1,"age":130},{"id":"PVR|W3N0CV08P636127","branch":"PVR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P636127","nlc":79120.0,"wh":"PVR001","qty":1,"age":125},{"id":"PVR|W3N0CV08P722125","branch":"PVR","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P722125","nlc":79120.0,"wh":"PVR001","qty":1,"age":125},{"id":"PVR|1CY6PK4","branch":"PVR","bucket":"90 TO 120 DAYS","item":"ALIENWARE LAPTOP R7 16 512 RTX3050 6GB W11 CAN15265CTO03MINO","cat":"LAPTOP","mfr":"DELL","serial":"1CY6PK4","nlc":120346.01,"wh":"PVR001","qty":1,"age":117},{"id":"PVR|5CD630280D","branch":"PVR","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD630280D","nlc":49600.0,"wh":"PVR001","qty":1,"age":107},{"id":"PVR|5CD63027R7","branch":"PVR","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD63027R7","nlc":49600.0,"wh":"PVR001","qty":1,"age":107},{"id":"PVR|f0x775y9j1","branch":"PVR","bucket":"90 TO 120 DAYS","item":"APPLE MACBOOK 13\" NEO A18 PRO 6 CPU 5GPU 8 256 BLUSH MHFH4HNA","cat":"LAPTOP","mfr":"APPLE","serial":"f0x775y9j1","nlc":72300.0,"wh":"PVR001","qty":1,"age":104},{"id":"CHV|CND3142J90","branch":"CHV","bucket":"180 DAYS ABOVE","item":"HP LAPTOP 250 G8 I3 8 256 W11 828B1PA","cat":"LAPTOP","mfr":"HP","serial":"CND3142J90","nlc":31900.0,"wh":"CHV001","qty":1,"age":259},{"id":"CHV|UN31ZSI06V615051E80700","branch":"CHV","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP AL R3 8 256 W11 UN31ZSI06V","cat":"LAPTOP","mfr":"ACER","serial":"UN31ZSI06V615051E80700","nlc":43191.54,"wh":"CHV001","qty":1,"age":222},{"id":"CHV|UN37DSI00362101F220700","branch":"CHV","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP R3 8GB 256GB W11 UN37DSI003","cat":"LAPTOP","mfr":"ACER","serial":"UN37DSI00362101F220700","nlc":38500.0,"wh":"CHV001","qty":1,"age":191},{"id":"CHV|UN37GSI0016210CB460700","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ASPIRE 3 R3 8GB 256GB W11 UN37GSI001","cat":"LAPTOP","mfr":"ACER","serial":"UN37GSI0016210CB460700","nlc":39281.55,"wh":"CHV001","qty":1,"age":167},{"id":"CHV|UN34LSI0146121184C0700","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI0146121184C0700","nlc":91421.68,"wh":"CHV001","qty":1,"age":149},{"id":"CHV|UN34LSI014612118960700","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI014612118960700","nlc":91420.5,"wh":"CHV001","qty":1,"age":146},{"id":"CHV|W2N0CV05R376077","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R376077","nlc":79120.0,"wh":"CHV001","qty":1,"age":137},{"id":"CHV|W2N0CV05R58607D","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R58607D","nlc":79120.0,"wh":"CHV001","qty":1,"age":137},{"id":"CHV|5CD6161G05","branch":"CHV","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161G05","nlc":49950.0,"wh":"CHV001","qty":1,"age":133},{"id":"CHV|5CD6182CFZ","branch":"CHV","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182CFZ","nlc":49950.0,"wh":"CHV001","qty":1,"age":133},{"id":"CHV|5DV8N74","branch":"CHV","bucket":"120 TO 179 DAYS","item":"DELL LAPTOP CORE I5 8 512 W11 3Y INDDPE15PVBCI5U85123YR-SQ4","cat":"LAPTOP","mfr":"DELL","serial":"5DV8N74","nlc":59500.0,"wh":"CHV001","qty":1,"age":133},{"id":"CHV|W5N0CV05E45020D","branch":"CHV","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E45020D","nlc":58850.0,"wh":"CHV001","qty":1,"age":126},{"id":"CHV|MP2V86W1","branch":"CHV","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2V86W1","nlc":157576.0,"wh":"CHV001","qty":1,"age":124},{"id":"CHV|UNDW0SI00262407A910700","branch":"CHV","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407A910700","nlc":86626.16,"wh":"CHV001","qty":1,"age":115},{"id":"CHV|DX008A1A","branch":"CHV","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008A1A","nlc":171203.0,"wh":"CHV001","qty":1,"age":111},{"id":"CHV|5CD6302Q8D","branch":"CHV","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302Q8D","nlc":49600.0,"wh":"CHV001","qty":1,"age":107},{"id":"CHV|PF69PPY4","branch":"CHV","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP IDEAPAD SLIM I5 8 512 W11 83K101LLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF69PPY4","nlc":71286.5,"wh":"CHV001","qty":1,"age":105},{"id":"KHD|UN34YS101X6160679B0700","branch":"KHD","bucket":"180 DAYS ABOVE","item":"ACER LAPTOP ASPIRE 3 I3 8GB 500GB W11 UN34YSI01X","cat":"LAPTOP","mfr":"ACER","serial":"UN34YS101X6160679B0700","nlc":51015.33,"wh":"KHD001","qty":1,"age":213},{"id":"KHD|UN34LSI014612117740700","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI014612117740700","nlc":91420.5,"wh":"KHD001","qty":1,"age":146},{"id":"KHD|UN34LSI0146121179D0700","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP ALG AL15G-53 CORE7 16 512 RTX 3050 6GB W11 UN34LSI014","cat":"LAPTOP","mfr":"ACER","serial":"UN34LSI0146121179D0700","nlc":91420.5,"wh":"KHD001","qty":1,"age":146},{"id":"KHD|UN34ESI02X6250790B0700","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X6250790B0700","nlc":49998.96,"wh":"KHD001","qty":1,"age":139},{"id":"KHD|1S83DV01K0INDX00AER9","branch":"KHD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 W11 83DV01K0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"1S83DV01K0INDX00AER9","nlc":148815.99,"wh":"KHD001","qty":1,"age":138},{"id":"KHD|5CD6182F65","branch":"KHD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182F65","nlc":49950.0,"wh":"KHD001","qty":1,"age":133},{"id":"KHD|5CD6182F77","branch":"KHD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182F77","nlc":49950.0,"wh":"KHD001","qty":1,"age":133},{"id":"KHD|5CD6182DS6","branch":"KHD","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182DS6","nlc":49950.0,"wh":"KHD001","qty":1,"age":133},{"id":"KHD|W5N0CV05E261207","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E261207","nlc":58850.0,"wh":"KHD001","qty":1,"age":126},{"id":"KHD|W3N0CV08P704126","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P704126","nlc":79120.0,"wh":"KHD001","qty":1,"age":125},{"id":"KHD|W3N0CV08P68112A","branch":"KHD","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W3N0CV08P68112A","nlc":79120.0,"wh":"KHD001","qty":1,"age":125},{"id":"KHD|MP2V86TY","branch":"KHD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2V86TY","nlc":157576.0,"wh":"KHD001","qty":1,"age":124},{"id":"KHD|MP2V8765","branch":"KHD","bucket":"120 TO 179 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 W11 83JG00H0IN","cat":"LAPTOP","mfr":"LENOVO","serial":"MP2V8765","nlc":157576.0,"wh":"KHD001","qty":1,"age":124},{"id":"KHD|M9PYGWXCR2","branch":"KHD","bucket":"120 TO 179 DAYS","item":"APPLE MACBOOK 13\" NEO A18 PRO 6 CPU 5GPU 8 256 BLUSH MHFH4HNA","cat":"LAPTOP","mfr":"APPLE","serial":"M9PYGWXCR2","nlc":72300.0,"wh":"KHD001","qty":1,"age":124},{"id":"KHD|UN34ESI02X625078A90700","branch":"KHD","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP AL15-53 C3 100U 8GB 256GB W11 UN34ESI02X","cat":"LAPTOP","mfr":"ACER","serial":"UN34ESI02X625078A90700","nlc":49998.96,"wh":"KHD001","qty":1,"age":117},{"id":"KHD|UNDW0SI00262407ADE0700","branch":"KHD","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407ADE0700","nlc":86626.16,"wh":"KHD001","qty":1,"age":115},{"id":"KHD|UNDW0SI00262407AA10700","branch":"KHD","bucket":"90 TO 120 DAYS","item":"ACER LAPTOP ALG15 CORE 7 16 512 RTX3050 W11 UNDW0SI002","cat":"LAPTOP","mfr":"ACER","serial":"UNDW0SI00262407AA10700","nlc":86626.16,"wh":"KHD001","qty":1,"age":115},{"id":"KHD|mp2trlgn","branch":"KHD","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ R7 16 512 RTX5060 8GB W11 83JG00H1IN","cat":"LAPTOP","mfr":"LENOVO","serial":"mp2trlgn","nlc":168283.0,"wh":"KHD001","qty":1,"age":111},{"id":"KHD|DX008AYC","branch":"KHD","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP LOQ I7 16 512 RTX5050 8GB W11 83JE01KLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"DX008AYC","nlc":171203.0,"wh":"KHD001","qty":1,"age":111},{"id":"KHD|5CD6302Q81","branch":"KHD","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD6302Q81","nlc":49600.0,"wh":"KHD001","qty":1,"age":107},{"id":"KHD|PF69XEDX","branch":"KHD","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP IDEAPAD SLIM I5 8 512 W11 83K101LLIN","cat":"LAPTOP","mfr":"LENOVO","serial":"PF69XEDX","nlc":71286.5,"wh":"KHD001","qty":1,"age":105},{"id":"KHD|PG060RCR","branch":"KHD","bucket":"90 TO 120 DAYS","item":"LENOVO LAPTOP SLIM3 I3 8 512 W11 82X700M6IN","cat":"LAPTOP","mfr":"LENOVO","serial":"PG060RCR","nlc":62146.99,"wh":"KHD001","qty":1,"age":93},{"id":"RDC|W2N0CV05R05507A","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R05507A","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R536079","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R536079","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R064071","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R064071","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R471078","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R471078","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R037070","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R037070","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R25807E","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R25807E","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R271076","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R271076","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R589074","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R589074","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|W2N0CV05R03207A","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ MB095WS","cat":"LAPTOP","mfr":"ASUS","serial":"W2N0CV05R03207A","nlc":79120.0,"wh":"RDCKNR","qty":1,"age":131},{"id":"RDC|5CD6182DX9","branch":"RDC","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6182DX9","nlc":49950.0,"wh":"RDCKNR","qty":1,"age":127},{"id":"RDC|5CD6161D55","branch":"RDC","bucket":"120 TO 179 DAYS","item":"HP LAPTOP CORE I3 8GB 256GB W11 FD0962TU","cat":"LAPTOP","mfr":"HP","serial":"5CD6161D55","nlc":49950.0,"wh":"RDCKNR","qty":1,"age":127},{"id":"RDC|W5N0CV05E267206","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E267206","nlc":58850.0,"wh":"RDCKNR","qty":1,"age":120},{"id":"RDC|W5N0CV05E84920A","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E84920A","nlc":58850.0,"wh":"RDCKNR","qty":1,"age":120},{"id":"RDC|W5N0CV05E14920D","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E14920D","nlc":58850.0,"wh":"RDCKNR","qty":1,"age":120},{"id":"RDC|W5N0CV05E327205","branch":"RDC","bucket":"120 TO 179 DAYS","item":"ASUS LAPTOP R3 8GB 256GB W11 E1504FA BQ5489WS","cat":"LAPTOP","mfr":"ASUS","serial":"W5N0CV05E327205","nlc":58850.0,"wh":"RDCKNR","qty":1,"age":120},{"id":"RDC|W6N0RJ01745125G","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01745125G","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01697125B","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01697125B","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01731725A","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01731725A","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ016659257","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ016659257","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ00168126D","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ00168126D","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ001485264","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ001485264","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ00177326H","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ00177326H","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ001079265","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ001079265","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01725125A","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01725125A","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01707525D","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01707525D","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01705925E","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01705925E","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":119},{"id":"RDC|W6N0RJ01701925C","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01701925C","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":118},{"id":"RDC|W6N0RJ01746325C","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ01746325C","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":118},{"id":"RDC|W6N0RJ017149255","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ017149255","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":118},{"id":"RDC|W6N0RJ000949269","branch":"RDC","bucket":"90 TO 120 DAYS","item":"ASUS LAPTOP R5 16 512 W11 M1605NAQ IN2541WS","cat":"LAPTOP","mfr":"ASUS","serial":"W6N0RJ000949269","nlc":101314.0,"wh":"RDCKNR","qty":1,"age":118},{"id":"RDC|5CD63027MP","branch":"RDC","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD63027MP","nlc":49600.0,"wh":"RDCKNR","qty":1,"age":101},{"id":"RDC|5CD630286M","branch":"RDC","bucket":"90 TO 120 DAYS","item":"HP LAPTOP OMNIBOOK R3 8GB 256GB W11 16 BY0095AU","cat":"LAPTOP","mfr":"HP","serial":"5CD630286M","nlc":49600.0,"wh":"RDCKNR","qty":1,"age":101}]</script>
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script>
+(function(){
+'use strict';
+var BUCKETS=[
+  {key:'180 DAYS ABOVE',label:'180+ days',cls:'crit'},
+  {key:'120 TO 179 DAYS',label:'120 to 179 days',cls:'warn'},
+  {key:'90 TO 120 DAYS',label:'90 to 120 days',cls:'watch'}
+];
+var BMAP={};BUCKETS.forEach(function(b){BMAP[b.key]=b});
+var S={items:[],byDid:new Map(),sold:new Map(),checkins:new Map(),branches:[],
+  f:{branch:'ALL',bucket:'ALL',brand:'ALL',status:'pending',q:'',sort:'age'},
+  form:null,limit:60,canWrite:false,dbOk:false,loaded:false,
+  names:new Map(),db:null,user:null,dl:null,busy:false};
+var $=function(s){return document.querySelector(s)};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function inr(n){return Math.round(n).toLocaleString('en-IN')}
+function short(n){if(n>=1e7)return '₹'+(n/1e7).toFixed(2)+' Cr';if(n>=1e5)return '₹'+(n/1e5).toFixed(1)+' L';return '₹'+inr(n)}
+function pad(n){return n<10?'0'+n:''+n}
+function ymd(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function todayStr(){return ymd(new Date())}
+var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function dshort(s){var p=String(s).split('-');return p.length===3?(+p[2])+' '+MON[+p[1]-1]:s}
+function pct(a,b){return b?Math.round(a/b*100):0}
+function nameOf(uid){return uid||'a team member'}
+function docId(it){return (it.branch+'_'+it.serial).replace(/[^A-Za-z0-9_\-.~:@+]/g,'-')}
+
+/* ---------- aggregates ---------- */
+function agg(){
+  var t=todayStr(),A={branches:{},buckets:{},total:{n:0,v:0,sn:0,sv:0},soldToday:0,days:{},feed:[]};
+  S.branches.forEach(function(b){A.branches[b]={n:0,v:0,sn:0,sv:0,old:0,oldN:0,pv:0,today:0,last:'',checked:false}});
+  BUCKETS.forEach(function(b){A.buckets[b.key]={n:0,v:0,sn:0,sv:0}});
+  S.items.forEach(function(it){
+    var s=S.sold.get(it.did),B=A.branches[it.branch],K=A.buckets[it.bucket];
+    B.n++;B.v+=it.nlc;K.n++;K.v+=it.nlc;A.total.n++;A.total.v+=it.nlc;
+    if(it.bucket==='180 DAYS ABOVE')B.oldN++;
+    if(s){B.sn++;B.sv+=it.nlc;K.sn++;K.sv+=it.nlc;A.total.sn++;A.total.sv+=it.nlc;
+      A.days[s.soldOn]=(A.days[s.soldOn]||0)+1;
+      if(s.soldOn===t)A.soldToday++;
+      if(s.at&&ymd(new Date(s.at))===t)B.today++;
+      var lu=s.at?ymd(new Date(s.at)):s.soldOn;if(lu>B.last)B.last=lu;
+      A.feed.push({it:it,s:s});
+    }else{B.pv+=it.nlc;if(it.bucket==='180 DAYS ABOVE')B.old++}
+  });
+  A.feed.sort(function(a,b){return (b.s.at||0)-(a.s.at||0)});
+  return A;
+}
+
+/* ---------- render ---------- */
+function render(){
+  var A=agg(),t=todayStr();
+  var upd=0;S.branches.forEach(function(b){var B=A.branches[b];if(B.today>0)upd++});
+  var oldPending=0;S.branches.forEach(function(b){oldPending+=A.branches[b].old});
+  var T=A.total;
+  $('#tiles').innerHTML=
+    tile('Units in ageing report',T.n,short(T.v)+' at cost')+
+    tile('Cleared so far',T.sn,pct(T.sn,T.n)+'% of units · '+short(T.sv),'good')+
+    tile('Still pending',T.n-T.sn,short(T.v-T.sv)+' at cost')+
+    tile('180+ days pending',oldPending,'of '+A.buckets['180 DAYS ABOVE'].n+' units in this band',oldPending?'crit':'good')+
+    tile('Marked sold today',A.soldToday,dshort(t))+
+    tile('Branches updated today',upd+' / '+S.branches.length,S.branches.length-upd+' still to update');
+  renderBuckets(A);renderTrend(A);renderFeed(A);renderBranches(A);renderChips(A);renderList();
+}
+function tile(l,v,s,c){return '<div class="tile '+(c||'')+'"><div class="eyebrow">'+esc(l)+'</div><div class="v">'+esc(v)+'</div><div class="s">'+esc(s)+'</div></div>'}
+
+function renderBuckets(A){
+  $('#buckets').innerHTML=BUCKETS.map(function(b){
+    var K=A.buckets[b.key],p=K.n-K.sn;
+    return '<div class="bucket"><div class="l"><b><span class="pill '+b.cls+'">'+esc(b.label)+'</span></b><span class="mono">'+p+' <span class="muted">pending of '+K.n+'</span></span></div>'+
+      '<div class="bar" role="img" aria-label="'+K.sn+' of '+K.n+' sold"><i class="done" style="width:'+(K.n?K.sn/K.n*100:0)+'%"></i><i class="rest '+b.cls+'" style="width:'+(K.n?p/K.n*100:0)+'%"></i></div>'+
+      '<div class="sub">'+short(K.v-K.sv)+' pending · '+K.sn+' sold ('+pct(K.sn,K.n)+'%)</div></div>';
+  }).join('');
+}
+
+function niceTop(m){return Math.max(4,Math.ceil(m/4)*4)}
+function renderTrend(A){
+  var days=[],d=new Date();d.setHours(12);
+  for(var i=13;i>=0;i--){var x=new Date(d);x.setDate(d.getDate()-i);days.push(ymd(x))}
+  var vals=days.map(function(k){return A.days[k]||0}),sum=vals.reduce(function(a,b){return a+b},0);
+  $('#trendNote').textContent=sum+' in this window';
+  if(!S.sold.size){$('#trend').innerHTML='<div class="empty">No sales marked yet. Bars appear here as team leaders mark stock sold.</div>';return}
+  var top=niceTop(Math.max.apply(null,vals)),W=460,H=200,L=26,R=6,Tp=14,Bt=28,pw=W-L-R,ph=H-Tp-Bt,bw=pw/14;
+  var g='';
+  for(var k=0;k<=4;k++){var y=Tp+ph-ph*k/4;g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'"/><text x="'+(L-5)+'" y="'+(y+3)+'" text-anchor="end">'+(top*k/4)+'</text>'}
+  var bars='';
+  vals.forEach(function(v,i){
+    var h=ph*v/top,x=L+i*bw+bw*.18,w=bw*.64,y=Tp+ph-h,isT=days[i]===todayStr();
+    if(v)bars+='<rect class="'+(isT?'bar-t':'bar-d')+'" x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2"/><text class="val" x="'+(x+w/2).toFixed(1)+'" y="'+(y-3).toFixed(1)+'" text-anchor="middle">'+v+'</text>';
+    var p=days[i].split('-');
+    bars+='<text x="'+(x+w/2).toFixed(1)+'" y="'+(H-14)+'" text-anchor="middle">'+(+p[2])+'</text>';
+    if(i===0||p[2]==='01'||i===13)bars+='<text x="'+(x+w/2).toFixed(1)+'" y="'+(H-3)+'" text-anchor="middle">'+MON[+p[1]-1]+'</text>';
+  });
+  $('#trend').innerHTML='<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Units marked sold per day for the last 14 days">'+g+bars+'</svg>';
+}
+
+function renderFeed(A){
+  if(!A.feed.length){$('#feed').innerHTML='<div class="empty">Nothing yet. Each sale a branch marks is listed here with who marked it.</div>';return}
+  $('#feed').innerHTML='<ul class="feed">'+A.feed.slice(0,12).map(function(e){
+    return '<li><span><b>'+esc(e.it.branch)+'</b> · '+esc(e.it.item)+'</span><span class="sub">'+e.it.age+' days old · sold '+esc(dshort(e.s.soldOn))+(e.s.invoice?' · inv '+esc(e.s.invoice):'')+' · by '+esc(nameOf(e.s.by))+'</span></li>';
+  }).join('')+'</ul>';
+}
+
+function lastTxt(s){if(!s)return 'never';var t=todayStr();if(s===t)return 'today';var a=new Date(s+'T12:00:00'),b=new Date(t+'T12:00:00'),n=Math.round((b-a)/864e5);return n===1?'yesterday':n+' days ago'}
+function renderBranches(A){
+  var rows=S.branches.map(function(b){
+    var B=A.branches[b],p=B.n-B.sn,cleared=B.sn===B.n,upd=B.today>0,st;
+    if(cleared)st='<span class="pill good">All cleared</span>';
+    else if(B.today>0)st='<span class="pill good">Updated · '+B.today+' sold</span>';
+    else st='<span class="pill warn">No sale marked today</span>';
+    return '<tr class="link" data-act="branch" data-v="'+esc(b)+'" tabindex="0">'+
+      '<td><b>'+esc(b)+'</b> <span class="sub mono">'+esc(S.wh[b]||'')+'</span></td>'+
+      '<td class="n mono">'+B.n+'</td><td class="n mono">'+B.sn+'</td><td class="n mono">'+p+'</td>'+
+      '<td><span class="bar minibar"><i class="done" style="width:'+(B.n?B.sn/B.n*100:0)+'%"></i></span> <span class="mono">'+pct(B.sn,B.n)+'%</span></td>'+
+      '<td class="n mono">'+(B.old?'<span class="pill crit">'+B.old+'</span>':'0')+'</td>'+
+      '<td class="n mono">'+short(B.pv)+'</td>'+
+      '<td>'+st+'</td><td class="sub">'+lastTxt(B.last)+'</td></tr>';
+  }).join('');
+  var T=A.total,old=0;S.branches.forEach(function(b){old+=A.branches[b].old});
+  $('#branches').innerHTML='<thead><tr><th>Branch</th><th class="n">Units</th><th class="n">Sold</th><th class="n">Pending</th><th>Cleared</th><th class="n">180+ pending</th><th class="n">Pending value</th><th>Today</th><th>Last update</th></tr></thead><tbody>'+rows+'</tbody>'+
+   '<tfoot><tr><td>All branches</td><td class="n mono">'+T.n+'</td><td class="n mono">'+T.sn+'</td><td class="n mono">'+(T.n-T.sn)+'</td><td class="mono">'+pct(T.sn,T.n)+'%</td><td class="n mono">'+old+'</td><td class="n mono">'+short(T.v-T.sv)+'</td><td></td><td></td></tr></tfoot>';
+}
+
+function renderChips(A){
+  var h='<button class="chip" data-act="branch" data-v="ALL" aria-pressed="'+(S.f.branch==='ALL')+'">All branches</button>';
+  S.branches.forEach(function(b){var B=A.branches[b];h+='<button class="chip" data-act="branch" data-v="'+esc(b)+'" aria-pressed="'+(S.f.branch===b)+'">'+esc(b)+' <span class="mono">'+(B.n-B.sn)+'</span></button>'});
+  $('#branchChips').innerHTML=h;
+  document.querySelectorAll('#statusSeg button').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.status===S.f.status))});
+}
+
+function filtered(){
+  var f=S.f,q=f.q.trim().toLowerCase();
+  var r=S.items.filter(function(it){
+    if(f.branch!=='ALL'&&it.branch!==f.branch)return false;
+    if(f.bucket!=='ALL'&&it.bucket!==f.bucket)return false;
+    if(f.brand!=='ALL'&&it.mfr!==f.brand)return false;
+    var sold=S.sold.has(it.did);
+    if(f.status==='pending'&&sold)return false;
+    if(f.status==='sold'&&!sold)return false;
+    if(q&&(it.item+' '+it.serial).toLowerCase().indexOf(q)<0)return false;
+    return true;
+  });
+  r.sort(function(a,b){
+    if(f.sort==='value')return b.nlc-a.nlc||b.age-a.age;
+    if(f.sort==='branch')return a.branch<b.branch?-1:a.branch>b.branch?1:b.age-a.age;
+    return b.age-a.age||b.nlc-a.nlc;
+  });
+  return r;
+}
+
+function renderList(){
+  var act=document.activeElement,aid=act&&act.id&&act.closest('#list')?act.id:null,sel=aid&&act.selectionStart!=null?act.selectionStart:null;
+  var r=filtered(),shown=r.slice(0,S.limit);
+  $('#count').textContent=r.length+' unit'+(r.length===1?'':'s')+(S.f.status==='pending'?' pending':S.f.status==='sold'?' sold':'')+' · '+short(r.reduce(function(a,i){return a+i.nlc},0))+' at cost';
+  if(!r.length){
+    $('#list').innerHTML='<div class="empty" style="padding:24px 16px">'+(S.f.status==='pending'&&!S.f.q&&S.f.bucket==='ALL'&&S.f.brand==='ALL'?'Every unit in this view is marked sold.':'No units match these filters.')+'</div>';return;
+  }
+  var h='<div class="lh"><span>Age</span><span>Model and serial</span><span>Branch</span><span style="text-align:right">Cost (NLC)</span><span>Status</span></div>';
+  shown.forEach(function(it){
+    var s=S.sold.get(it.did),b=BMAP[it.bucket],act;
+    if(s){
+      var det=['Sold '+dshort(s.soldOn)];
+      if(s.invoice)det.push('inv '+s.invoice);
+      if(s.price!=null&&s.price!=='')det.push('₹'+inr(s.price));
+      act='<span class="pill good">Sold</span><span class="sub">'+esc(det.join(' · '))+'</span><span class="sub">by '+esc(nameOf(s.by))+(s.remark?' · '+esc(s.remark):'')+'</span>';
+    }else{
+      act=S.canWrite
+        ?'<button class="btn small primary" data-act="open" data-id="'+esc(it.did)+'">Mark sold</button>'
+        :'<span class="pill mute">Pending</span>';
+    }
+    h+='<div class="row'+(s?' is-sold':'')+'"><div><span class="age '+b.cls+'" title="'+esc(b.label)+'">'+it.age+'<small>d</small></span></div>'+
+      '<div><div class="name">'+esc(it.item)+'</div><div class="sub">'+esc(it.mfr)+' · <span class="mono">'+esc(it.serial)+'</span></div></div>'+
+      '<div class="c-branch"><b>'+esc(it.branch)+'</b><span class="sub mono">'+esc(it.wh)+'</span></div>'+
+      '<div class="c-val mono">₹'+inr(it.nlc)+'</div>'+
+      '<div class="c-act">'+act+'</div>';
+    if(S.form&&S.form.did===it.did){
+      var f=S.form;
+      h+='<div class="formrow">'+
+        '<label>Sold on<input type="date" id="f-date" value="'+esc(f.soldOn)+'" max="'+esc(todayStr())+'"></label>'+
+        '<label>Invoice number<input type="text" id="f-inv" value="'+esc(f.invoice)+'" autocomplete="off"></label>'+
+        '<label>Sale price (₹, optional)<input type="number" id="f-price" min="0" step="any" inputmode="decimal" value="'+esc(f.price)+'"></label>'+
+        '<label class="wide">Remark (optional)<input type="text" id="f-remark" value="'+esc(f.remark)+'" autocomplete="off"></label>'+
+        '<div class="acts"><button class="btn primary" data-act="save"'+(S.busy?' disabled':'')+'>Save sale</button><button class="btn" data-act="cancel">Cancel</button>'+(f.err?'<span class="err">'+esc(f.err)+'</span>':'')+'</div></div>';
+    }
+    h+='</div>';
+  });
+  if(r.length>shown.length)h+='<div class="more"><button class="btn" data-act="more">Show '+Math.min(60,r.length-shown.length)+' more of '+(r.length-shown.length)+' remaining</button></div>';
+  $('#list').innerHTML=h;
+  if(aid){var el=document.getElementById(aid);if(el){el.focus();if(sel!=null&&el.setSelectionRange&&/text|search/.test(el.type||''))try{el.setSelectionRange(sel,sel)}catch(e){}}}
+}
+
+/* ---------- actions ---------- */
+var toastT;
+function toast(m){var t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){t.hidden=true},3200)}
+function banner(m){var b=$('#banner');b.textContent=m||'';b.hidden=!m}
+function pickBranch(v){S.f.branch=v;S.limit=60;S.form=null;render()}
+function openForm(did){S.form={did:did,soldOn:todayStr(),invoice:'',price:'',remark:'',err:''};renderList();var e=$('#f-inv');if(e)e.focus()}
+async function saveSale(){
+  var f=S.form;if(!f||S.busy)return;
+  var it=S.byDid.get(f.did);if(!it||!S.db)return;
+  if(!f.soldOn){f.err='Choose the date of sale.';return renderList()}
+  if(f.soldOn>todayStr()){f.err='The sale date cannot be in the future.';return renderList()}
+  var price=f.price===''?null:Number(f.price);
+  if(price!=null&&(!isFinite(price)||price<0)){f.err='Enter a valid sale price or leave it empty.';return renderList()}
+  S.busy=true;f.err='';renderList();
+  try{
+    var body={sku:it.id,branch:it.branch,serial:it.serial,soldOn:f.soldOn,invoice:f.invoice.trim(),remark:f.remark.trim(),by:S.uid,at:Date.now()};
+    if(price!=null)body.price=price;
+    await S.db.doc('sold/'+f.did).set(body);
+    S.sold.set(f.did,body);S.form=null;toast(it.branch+' · '+it.serial+' marked sold');
+  }catch(e){f.err='Could not save. Check your connection and try again.'}
+  S.busy=false;render();
+}
+function csvCell(v){v=v==null?'':String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+async function exportCsv(){
+  var head=['Branch','Warehouse','Age band','Age days','Item','Brand','Serial no','NLC','Status','Sold on','Invoice','Sale price','Remark','Marked by','Marked at'];
+  var rows=[head].concat(S.items.slice().sort(function(a,b){return a.branch<b.branch?-1:a.branch>b.branch?1:b.age-a.age}).map(function(it){
+    var s=S.sold.get(it.did);
+    return [it.branch,it.wh,BMAP[it.bucket].label,it.age,it.item,it.mfr,it.serial,it.nlc,s?'Sold':'Pending',s?s.soldOn:'',s?s.invoice:'',s&&s.price!=null?s.price:'',s?s.remark:'',s?nameOf(s.by):'',s&&s.at?new Date(s.at).toLocaleString('en-GB'):''];
+  }));
+  var csv='﻿'+rows.map(function(r){return r.map(csvCell).join(',')}).join('\r\n');
+  download('LAP ageing status '+todayStr()+'.csv',csv,'text/csv');toast('Export ready')
+}
+
+document.addEventListener('click',function(e){
+  var t=e.target.closest('[data-act]');
+  if(!t){var sb=e.target.closest('#statusSeg button');if(sb){S.f.status=sb.dataset.status;S.limit=60;render()}return}
+  var a=t.dataset.act;
+  if(a==='branch'){pickBranch(t.dataset.v);if(t.tagName==='TR')$('#register').scrollIntoView({behavior:'smooth',block:'start'});return}
+  if(a==='open')return openForm(t.dataset.id);
+  if(a==='cancel'){S.form=null;return renderList()}
+  if(a==='save')return saveSale();
+  if(a==='more'){S.limit+=60;return renderList()}
+});
+document.addEventListener('keydown',function(e){
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr[data-act="branch"]')){e.preventDefault();pickBranch(e.target.dataset.v);$('#register').scrollIntoView({block:'start'})}
+  if(e.key==='Enter'&&e.target.matches('#list input')){e.preventDefault();saveSale()}
+});
+document.addEventListener('input',function(e){
+  var id=e.target.id,f=S.form;
+  if(id==='fQ'){S.f.q=e.target.value;S.limit=60;return renderList()}
+  if(!f)return;
+  if(id==='f-date')f.soldOn=e.target.value;else if(id==='f-inv')f.invoice=e.target.value;else if(id==='f-price')f.price=e.target.value;else if(id==='f-remark')f.remark=e.target.value;
+});
+['fBucket','fBrand','fSort'].forEach(function(id){$('#'+id).addEventListener('change',function(e){
+  var v=e.target.value;if(id==='fBucket')S.f.bucket=v;else if(id==='fBrand')S.f.brand=v;else S.f.sort=v;S.limit=60;renderList()})});
+$('#export').addEventListener('click',exportCsv);
+
+/* ---------- shared Supabase storage ---------- */
+// After creating your Supabase project, paste its Project URL and anon/public key here.
+var SUPABASE_URL='https://ibxvdcekwptumjxtnvyb.supabase.co/rest/v1/';
+var SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlieHZkY2Vrd3B0dW1qeHRudnliIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4OTI1MzQsImV4cCI6MjExMjQ2ODUzNH0.LLW_-h4ECbPGfA_QkX1KvQKB-iFLqnQGDSz4RTwitDQ';
+var SALES_TABLE='lap_ageing_sales';
+var remoteReady=false,refreshBusy=false;
+function configured(){return /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(SUPABASE_URL)&&SUPABASE_ANON_KEY.indexOf('PASTE_')!==0&&SUPABASE_ANON_KEY.length>20}
+function apiHeaders(extra){var h={'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY,'Content-Type':'application/json'};Object.keys(extra||{}).forEach(function(k){h[k]=extra[k]});return h}
+async function remoteRequest(path,options){var r=await fetch(SUPABASE_URL+'/rest/v1/'+path,Object.assign({headers:apiHeaders()},options||{}));if(!r.ok){var msg=await r.text();throw new Error(msg||('HTTP '+r.status))}var payload=await r.text();return payload?JSON.parse(payload):null}
+function fromRemote(row){return {sku:row.sku,branch:row.branch,serial:row.serial,soldOn:row.sold_on,invoice:row.invoice||'',price:row.price==null?null:Number(row.price),remark:row.remark||'',by:row.marked_by||'',at:row.updated_at?new Date(row.updated_at).getTime():Date.now()}}
+async function refreshSales(showToast){
+  if(!configured()||refreshBusy)return;
+  refreshBusy=true;
+  try{
+    var rows=await remoteRequest(SALES_TABLE+'?select=*');
+    var next=new Map();
+    rows.forEach(function(row){var did=docId({branch:row.branch,serial:row.serial});if(S.byDid.has(did))next.set(did,fromRemote(row));});
+    S.sold=next;remoteReady=true;S.dbOk=true;$('#syncStatus').textContent='● Shared database connected · auto-refresh on';$('#syncStatus').style.color='var(--good)';
+    if(showToast)toast('Shared stock status refreshed');
+    render();
+  }catch(e){$('#syncStatus').textContent='Database connection error';$('#syncStatus').style.color='var(--crit)';banner('Could not connect to the shared database. Check the Supabase URL, public key, table and policies in SETUP GUIDE.');}
+  finally{refreshBusy=false;}
+}
+S.db={doc:function(path){var id=path.split('/').slice(1).join('/');return {set:async function(b){
+  if(!configured())throw new Error('Supabase is not configured');
+  var row={id:id,sku:b.sku,branch:b.branch,serial:b.serial,sold_on:b.soldOn,invoice:b.invoice||'',price:b.price==null?null:b.price,remark:b.remark||'',marked_by:b.by||'',updated_at:new Date().toISOString()};
+  await remoteRequest(SALES_TABLE,{method:'POST',headers:apiHeaders({'Prefer':'return=minimal'}),body:JSON.stringify(row)});
+  S.sold.set(id,b);
+},delete:async function(){throw new Error('Public partner access does not allow deleting sale records');}}}};
+function download(name,text,type){var b=new Blob([text],{type:type}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},1000)}
+async function init(){
+  $('#today').textContent=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  var items=JSON.parse($('#items').textContent),seen=new Set();
+  items.forEach(function(it,i){var id=docId(it);if(seen.has(id))id+='-'+i;seen.add(id);it.did=id;S.byDid.set(id,it)});
+  S.items=items;S.wh={};
+  items.forEach(function(it){if(S.branches.indexOf(it.branch)<0)S.branches.push(it.branch);S.wh[it.branch]=it.wh});
+  S.branches.sort();
+  var brands=Array.from(new Set(items.map(function(i){return i.mfr}))).sort();
+  $('#fBucket').innerHTML='<option value="ALL">All age bands</option>'+BUCKETS.map(function(b){return '<option value="'+esc(b.key)+'">'+esc(b.label)+'</option>'}).join('');
+  $('#fBrand').innerHTML='<option value="ALL">All brands</option>'+brands.map(function(b){return '<option value="'+esc(b)+'">'+esc(b)+'</option>'}).join('');
+  try{S.uid=localStorage.getItem('lap-name')||''}catch(e){S.uid=''}
+  $('#myName').value=S.uid;
+  $('#myName').addEventListener('input',function(e){S.uid=e.target.value.trim();try{localStorage.setItem('lap-name',S.uid)}catch(x){}});
+  S.canWrite=true;
+  $('#source').textContent='Source: LAP ageing report · '+items.length+' laptops · '+S.branches.length+' branches · shared live sellout updates';
+  render();
+  if(configured()){
+    $('#syncStatus').textContent='Connecting to shared database…';
+    await refreshSales(false);
+    window.setInterval(function(){refreshSales(false)},15000);
+  }else{
+    $('#syncStatus').textContent='Setup required · database not connected';
+    $('#syncStatus').style.color='var(--warn)';
+    banner('Setup required: add your Supabase Project URL and anon/public key in the configuration section of this HTML file, then follow SETUP GUIDE. Changes will not be shared until connected.');
+  }
+}
+init();
+})();
+</script>
